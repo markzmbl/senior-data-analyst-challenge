@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+
+# dbt
+target/
+dbt_packages/
+logs/
+profiles.yml
+dev.duckdb
+.user.yml
+
+# editors
+.idea/
