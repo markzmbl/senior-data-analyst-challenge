@@ -1,0 +1,147 @@
+version: 2
+
+models:
+  - name: fct_transactions
+    description: >
+      Transaction fact. Grain: one row per commercial transaction, every
+      status included — declines carry net_amount_eur = 0. Transactions
+      recorded before their merchant's go-live are development traffic and
+      never enter this table. Wallet and merchant attributes are denormalized
+      for the common slices; remaining data-quality defects are carried as
+      flags, so exclusions happen downstream by name.
+    columns:
+      - name: transaction_id
+        description: "Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: wallet_id
+        description: "FK to dim_wallets; a known share does not resolve (see is_orphan_wallet)."
+        tests:
+          - not_null
+          # Deliberately a warning, not an error: some transactions carry a
+          # wallet_id with no matching wallet (see is_orphan_wallet). They are
+          # real revenue and are kept, not dropped; the warning is the
+          # documentation, and error severity would fail on data we chose to keep.
+          - relationships:
+              arguments:
+                to: ref('dim_wallets')
+                field: wallet_id
+              config:
+                severity: warn
+      - name: merchant_id
+        description: "FK to dim_merchants. Must fully resolve."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_merchants')
+                field: merchant_id
+      - name: amount_cents
+        description: "Transaction amount in integer cents, always positive."
+      - name: amount_eur
+        description: "amount_cents / 100. Direction lives in net_amount_eur."
+        tests:
+          - not_null
+      - name: net_amount_eur
+        description: >
+          Signed net revenue in EUR: +authorized, −refunded, −reversed,
+          0 declined. The single place the net-revenue definition
+          (authorized − refunds − reversals) is implemented.
+        tests:
+          - not_null
+      - name: currency
+        description: "Always EUR in this extract."
+      - name: status
+        description: "Outcome of the attempt."
+      - name: decline_reason
+        description: "Reason for declined attempts ('unknown' if missing); NULL otherwise."
+      - name: payment_method
+        description: "Payment rail: SEPA Direct Debit (sdd) or card."
+      - name: created_at
+        description: "Timestamp of the attempt, UTC."
+      - name: month_start
+        description: "First day of the transaction's calendar month; the monthly reporting grain."
+        tests:
+          - not_null
+      - name: segment
+        description: "Merchant business segment, denormalized from dim_merchants."
+      - name: merchant_country
+        description: "Merchant country, alpha-2."
+      - name: wallet_country
+        description: "Wallet holder country, alpha-2. NULL for orphan-wallet rows."
+      - name: is_orphan_wallet
+        description: "True when wallet_id resolves to no wallet. Kept, not dropped."
+        tests:
+          - not_null
+      - name: is_partial_period
+        description: >
+          True for transactions in the trailing month the extract covers only
+          partially. Monthly reporting excludes on this flag, not on a date.
+        tests:
+          - not_null
+
+  - name: dim_wallets
+    description: >
+      Wallet dimension. Grain: one row per wallet, including wallets with no
+      transactions — cohort denominators read straight off this table.
+    columns:
+      - name: wallet_id
+        description: "Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: member_id
+        description: "Person behind the wallet; nullable in the source."
+      - name: has_member_id
+        description: "Convenience flag: member_id is present."
+      - name: country
+        description: "Wallet holder country, ISO 3166-1 alpha-2."
+        tests:
+          - alpha2_country_code
+      - name: onboarding_method
+        description: "Rail the wallet onboarded with: SEPA Direct Debit (sdd) or card."
+      - name: marketing_channel
+        description: "Acquisition channel; 'unknown' where the source had none."
+      - name: status
+        description: "Current wallet status: active, blocked, or churned."
+      - name: created_at
+        description: "Wallet creation timestamp, UTC."
+      - name: cohort_month
+        description: "First day of the creation month; the signup-cohort grain."
+        tests:
+          - not_null
+      - name: first_authorized_at
+        description: "Timestamp of the first authorized transaction; NULL if none."
+      - name: days_to_first_authorized
+        description: "Whole days from creation to first authorized transaction; NULL if none."
+      - name: is_activated
+        description: >
+          True when the first authorized transaction falls within 30 days of
+          creation (the brief's definition). Never NULL, so it aggregates
+          safely.
+        tests:
+          - not_null
+
+  - name: dim_merchants
+    description: >
+      Merchant dimension. Grain: one row per merchant. The full mcc/segment
+      correspondence is asserted in tests/assert_mcc_segment_mapping.sql.
+    columns:
+      - name: merchant_id
+        description: "Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: merchant_name
+        description: "Display name."
+      - name: mcc
+        description: "Merchant Category Code."
+      - name: segment
+        description: "Business segment; 1:1 with mcc in this extract."
+      - name: country
+        description: "Merchant country, ISO 3166-1 alpha-2."
+        tests:
+          - alpha2_country_code
+      - name: onboarded_at
+        description: "Merchant go-live timestamp, UTC."
