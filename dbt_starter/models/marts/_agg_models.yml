@@ -1,0 +1,133 @@
+version: 2
+
+models:
+  - name: agg_monthly_segment_revenue
+    description: >
+      Monthly net revenue by merchant segment. Grain: one row per calendar
+      month per segment, partial months excluded by flag. Answers Part 2.1
+      with a plain select.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - month_start
+              - segment
+    columns:
+      - name: month_start
+        description: "First day of the calendar month."
+        tests:
+          - not_null
+      - name: segment
+        description: "Merchant business segment."
+        tests:
+          - not_null
+      - name: transaction_count
+        description: "All payment attempts in the month and segment, declines included."
+      - name: authorized_eur
+        description: "Gross authorized volume, positive magnitude."
+        tests:
+          - not_null
+      - name: refunded_eur
+        description: "Gross refunded volume, positive magnitude."
+        tests:
+          - not_null
+      - name: reversed_eur
+        description: "Gross reversed volume, positive magnitude."
+        tests:
+          - not_null
+      - name: net_revenue_eur
+        description: "Signed net revenue: authorized − refunded − reversed."
+        tests:
+          - not_null
+      - name: share_of_month_pct
+        description: "This segment's share of the month's total net revenue, in percent."
+
+  - name: agg_cohort_activation
+    description: >
+      Activation by monthly signup cohort. Grain: one row per cohort month,
+      every wallet in its cohort's denominator. Answers Part 2.2 with a plain
+      select; right-censored cohorts must be excluded or caveated by flag.
+    columns:
+      - name: cohort_month
+        description: "First day of the signup month."
+        tests:
+          - unique
+          - not_null
+      - name: wallets_in_cohort
+        description: "All wallets created in the month, transacting or not."
+        tests:
+          - not_null
+      - name: activated_wallets
+        description: "Wallets with an authorized transaction within 30 days of creation."
+        tests:
+          - not_null
+      - name: activation_rate_pct
+        description: "activated_wallets / wallets_in_cohort, in percent."
+        tests:
+          - not_null
+      - name: min_days_to_activation
+        description: "Fastest activation in the cohort, in days; activated wallets only."
+      - name: p25_days_to_activation
+        description: "25th percentile of days to activation; activated wallets only."
+      - name: median_days_to_activation
+        description: "Median days from creation to first authorized transaction, activated wallets only."
+      - name: p75_days_to_activation
+        description: "75th percentile of days to activation; activated wallets only."
+      - name: max_days_to_activation
+        description: "Slowest activation in the cohort, in days; activated wallets only."
+      - name: is_right_censored
+        description: >
+          True when the cohort's 30-day window extends past the extract's
+          observation boundary — the rate is then an artifact of data ending,
+          not of behaviour.
+        tests:
+          - not_null
+
+  - name: agg_giftcard_wallet_activity
+    description: >
+      Per-wallet gift-card purchasing behaviour. Grain: one row per wallet per
+      calendar month, gift-card segment only, partial months excluded. Serves
+      the Part 2.3 investigation.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - wallet_id
+              - month_start
+    columns:
+      - name: wallet_id
+        description: "The purchasing wallet; unresolved ids appear here too."
+        tests:
+          - not_null
+      - name: month_start
+        description: "First day of the calendar month."
+        tests:
+          - not_null
+      - name: ticket_count
+        description: "Authorized gift-card purchases in the month."
+        tests:
+          - not_null
+      - name: distinct_merchants
+        description: "Distinct gift-card merchants purchased at in the month."
+        tests:
+          - not_null
+      - name: net_revenue_eur
+        description: "Signed net revenue: authorized − refunded − reversed."
+        tests:
+          - not_null
+      - name: min_ticket_eur
+        description: "Smallest authorized ticket in the month; 0 when there was none."
+        tests:
+          - not_null
+      - name: median_ticket_eur
+        description: "Median authorized ticket in the month; 0 when there was none."
+        tests:
+          - not_null
+      - name: max_ticket_eur
+        description: "Largest authorized ticket in the month; 0 when there was none."
+        tests:
+          - not_null
+      - name: merchant_breadth_flag
+        description: >
+          True when distinct_merchants exceeds the same month's population
+          p99 — breadth judged against peers, not a fixed threshold.
