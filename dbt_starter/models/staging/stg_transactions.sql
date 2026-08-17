@@ -1,11 +1,20 @@
--- Example staging model. It types and renames the raw transactions source.
--- It intentionally does NOT solve every data-quality issue for you — that's part
--- of the exercise. Extend this, add stg_wallets / stg_merchants, and decide how
--- to handle the things you find.
+-- Staging: one row per transaction_id. Types, renames, dedupes — no business
+-- logic.
+--
+-- Cleaning decisions:
+--   * Dedupe. The raw extract carries distinct ids, and
+--     every duplicate is byte-identical; no id arrives with two differing
+--     payloads. `select distinct *` is therefore a safe dedupe needing no
+--     tie-break rule: these are re-delivery artifacts, not restatements. The
+--     unique test on transaction_id guards this assumption; if a restatement
+--     ever appears, that test is what should fail.
+--   * decline_reason. Some declined transactions arrive without a decline reason; those become 'unknown'
+--     so analyses keep every row. Non-declined rows stay NULL.
 
 with source as (
 
-    select * from {{ source('raw', 'raw_transactions') }}
+    -- byte-identical duplicate rows collapse here
+    select distinct * from {{ source('raw', 'raw_transactions') }}
 
 ),
 
@@ -19,7 +28,11 @@ renamed as (
         amount_cents / 100.0               as amount_eur,
         currency,
         status,
-        nullif(decline_reason, '')         as decline_reason,
+        case
+            when status = 'declined'
+                then coalesce(nullif(decline_reason, ''), 'unknown')
+            else nullif(decline_reason, '')
+        end                                as decline_reason,
         payment_method,
         cast(created_at as timestamp)      as created_at
     from source
@@ -27,6 +40,3 @@ renamed as (
 )
 
 select * from renamed
-
--- TODO (candidate): the raw grain is not clean. Decide how to guarantee one row
--- per transaction here, and back it up with a test in the schema file.

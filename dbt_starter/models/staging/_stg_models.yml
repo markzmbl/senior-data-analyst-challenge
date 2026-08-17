@@ -1,0 +1,137 @@
+version: 2
+
+models:
+  - name: stg_transactions
+    description: >
+      One row per transaction (payment attempt).
+      Every duplicate is a byte-identical re-delivery, so
+      `select distinct *` needs no tie-break; the unique test below guards that
+      assumption.
+    columns:
+      - name: transaction_id
+        description: "Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: wallet_id
+        description: "FK to stg_wallets; not guaranteed to resolve."
+        tests:
+          - not_null
+      - name: merchant_id
+        description: "FK to stg_merchants. Fully resolves."
+        tests:
+          - not_null
+      - name: amount_cents
+        description: "Transaction amount in integer cents, always positive."
+        tests:
+          - not_null
+      - name: amount_eur
+        description: "amount_cents / 100, always positive."
+        tests:
+          - not_null
+      - name: currency
+        description: "Always EUR in this extract."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['EUR']
+      - name: status
+        description: "Outcome of the attempt."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['authorized', 'declined', 'refunded', 'reversed']
+      - name: decline_reason
+        description: >
+          Reason for a declined attempt; 'unknown' where the decline arrived
+          without one. NULL for non-declined rows.
+      - name: payment_method
+        description: "Payment rail: sdd (SEPA Direct Debit) or card."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['card', 'sdd']
+      - name: created_at
+        description: "Timestamp of the attempt, UTC."
+        tests:
+          - not_null
+
+  - name: stg_wallets
+    description: >
+      One row per wallet, including the ones that never transacted.
+      marketing_channel NULLs are coalesced to 'unknown'; member_id stays
+      nullable.
+    columns:
+      - name: wallet_id
+        description: "Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: member_id
+        description: >
+          The person behind the wallet. NULL for some wallets. No member holds
+          two wallets in this extract; treated as N:1 regardless.
+      - name: country
+        description: "Wallet holder country, ISO 3166-1 alpha-2 code (AT/DE/CH/IT/SI observed)."
+        tests:
+          - not_null
+      - name: onboarding_method
+        description: "Rail the wallet onboarded with: sdd or card."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['card', 'sdd']
+      - name: marketing_channel
+        description: >
+          Acquisition channel. 'unknown' replaces NULL so channel
+          splits keep every wallet.
+        tests:
+          - not_null
+      - name: status
+        description: "Current wallet status."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['active', 'blocked', 'churned']
+      - name: created_at
+        description: "Wallet creation timestamp, UTC."
+        tests:
+          - not_null
+
+  - name: stg_merchants
+    description: >
+      One row per merchant. Carries both mcc and segment;
+      1:1 in this extract (7 codes correspond to 7 segments).
+    columns:
+      - name: merchant_id
+        description: "Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: merchant_name
+        description: "Display name."
+      - name: mcc
+        description: "Merchant Category Code."
+        tests:
+          - not_null
+      - name: segment
+        description: "Business segment; 1:1 with mcc in this extract."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['electronics', 'fuel', 'giftcard', 'grocery',
+                         'pharmacy', 'restaurant', 'retail']
+      - name: country
+        description: "Merchant country, ISO 3166-1 alpha-2 (AT/DE/CH/IT/SI observed)."
+        tests:
+          - not_null
+      - name: onboarded_at
+        description: "Merchant go-live timestamp, UTC."
+        tests:
+          - not_null
